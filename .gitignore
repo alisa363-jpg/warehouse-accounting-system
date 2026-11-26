@@ -4,3 +4,4 @@ obj/
 data.json
 data.lock
 data.json.tmp
+.checks/

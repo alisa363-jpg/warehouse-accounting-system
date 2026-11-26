@@ -61,6 +61,7 @@ public class Order
     public bool Purchase { get; set; }
     public int PartnerId { get; set; }
     public List<Line> Lines { get; set; } = new();
+    public List<Receipt> Receipts { get; set; } = new();
     public bool Invoice { get; set; }
     public bool Waybill { get; set; }
     public string Status { get; set; } = "Оформлен";
@@ -73,6 +74,14 @@ public class Payment
     public int OrderId { get; set; }
     public DateTime Date { get; set; } = DateTime.Now;
     public decimal Amount { get; set; }
+}
+
+// Результат сверки кладовщиком. До оформления накладной это ещё не остаток.
+public class Receipt
+{
+    public Batch Batch { get; set; } = new();
+    public int WaybillNumber { get; set; } // 0 — ожидает оформления бухгалтером
+    public DateTime? WaybillDate { get; set; }
 }
 
 public class Batch

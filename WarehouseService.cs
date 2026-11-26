@@ -78,7 +78,28 @@ public class WarehouseService
         var order = d.Orders.First(x => x.Id == id);
         if (waybill)
         {
-            if (!order.Purchase) Check(d.Payments.Where(x => x.OrderId == id).Sum(x => x.Amount) >= order.Total, "Расходная накладная доступна после полной оплаты.");
+            if (order.Purchase)
+            {
+                var pending = order.Receipts.Where(x => x.WaybillNumber == 0).ToList();
+                // Повторное открытие готовой накладной не приходует товар снова.
+                if (pending.Count == 0)
+                {
+                    Check(order.Receipts.Any(x => x.WaybillNumber > 0), "Сначала кладовщик должен принять и сверить фактическую поставку.");
+                    return;
+                }
+                int number = Next(order.Receipts.Select(x => x.WaybillNumber));
+                foreach (var receipt in pending)
+                {
+                    receipt.WaybillNumber = number;
+                    receipt.WaybillDate = DateTime.Today;
+                    var batch = Storage.Copy(receipt.Batch);
+                    batch.Id = Next(d.Batches.Select(x => x.Id));
+                    d.Batches.Add(batch);
+                    AddMovement(d, order, batch, batch.Quantity, true, batch.Date);
+                }
+                order.Status = order.Lines.All(x => x.Received == x.Quantity) ? "Получен" : "Получен частично";
+            }
+            else Check(d.Payments.Where(x => x.OrderId == id).Sum(x => x.Amount) >= order.Total, "Расходная накладная доступна после полной оплаты.");
             order.Waybill = true;
         }
         else order.Invoice = true;
@@ -96,18 +117,18 @@ public class WarehouseService
     public void Receive(int id, int productId, decimal quantity, DateTime date, DateTime? expiry, string keeper) => Change(d =>
     {
         var order = d.Orders.First(x => x.Id == id);
-        Check(order.Purchase && order.Waybill, "Для приёмки нужна закупка с приходной накладной.");
-        var line = order.Lines.First(x => x.ProductId == productId);
+        Check(order.Purchase, "Для приёмки выберите закупку.");
+        var line = order.Lines.FirstOrDefault(x => x.ProductId == productId)
+            ?? throw new Exception("Такого товара нет в выбранной закупке.");
         var product = d.Products.First(x => x.Id == productId);
         Check(quantity > 0 && quantity <= line.Quantity - line.Received, "Количество превышает ожидаемый остаток поставки или равно нулю.");
         Check(date.Date >= order.Date.Date && date.Date <= DateTime.Today, "Дата поступления должна быть между датой закупки и сегодняшней датой.");
         Check(product.ShelfDays == null || expiry != null, "Укажите фактическую дату окончания срока годности партии.");
         Check(!string.IsNullOrWhiteSpace(keeper), "Укажите ответственного кладовщика.");
-        var batch = new Batch { Id = Next(d.Batches.Select(x => x.Id)), ProductId = productId, SupplierId = order.PartnerId, Quantity = quantity, Price = line.Price, Date = date.Date, Expiry = expiry?.Date, Keeper = keeper };
-        d.Batches.Add(batch);
-        AddMovement(d, order, batch, quantity, true, date.Date);
+        var batch = new Batch { ProductId = productId, SupplierId = order.PartnerId, Quantity = quantity, Price = line.Price, Date = date.Date, Expiry = expiry?.Date, Keeper = keeper };
+        order.Receipts.Add(new Receipt { Batch = batch });
         line.Received += quantity;
-        order.Status = order.Lines.All(x => x.Received == x.Quantity) ? "Получен" : "Получен частично";
+        order.Status = "Ожидает приходную накладную";
     });
 
     private static void AddMovement(Database d, Order order, Batch batch, decimal quantity, bool incoming, DateTime date)
